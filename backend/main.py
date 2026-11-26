@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from yandex_music import Client
 import os
 import httpx
+from sort_genres import sort_waves_by_genre
 
 app = FastAPI()
 
@@ -17,74 +18,12 @@ app.add_middleware(
 TOKEN = os.environ["YM_TOKEN"]
 client = Client(TOKEN).init()
 
-UNKNOWN_GENRE = "other"
-UNKNOWN_LABEL = "Другое"
-
-# Запасной словарь код -> название. Основной берётся из client.genres() (см. _load_labels).
-# Если кода нет ни там, ни там, в качестве названия отдаём сам код.
-FALLBACK_LABELS = {
-    "rock": "Рок",
-    "pop": "Поп",
-    "electronics": "Электроника",
-    "metal": "Метал",
-    "jazz": "Джаз",
-    "classical": "Классика",
-    "folk": "Фолк",
-    "rnb": "R&B",
-    "rusrap": "Русский рэп",
-    "foreignrap": "Зарубежный рэп",
-    "rusrock": "Русский рок",
-    "ruspop": "Русский поп",
-    "blues": "Блюз",
-    "reggae": "Регги",
-    "country": "Кантри",
-    "soundtrack": "Саундтреки",
-    "alternative": "Альтернатива",
-    "indie": "Инди",
-    "dance": "Танцевальная",
-    UNKNOWN_GENRE: UNKNOWN_LABEL,
-}
 
 
-def _genre_title(g):
-    """Русское название жанра из объекта yandex_music.Genre (с защитой от разных форматов)."""
-    titles = getattr(g, "titles", None) or {}
-    ru = titles.get("ru") if isinstance(titles, dict) else None
-    title = getattr(ru, "title", None) or getattr(g, "title", None)
-    return title
 
 
-def _load_labels():
-    labels = dict(FALLBACK_LABELS)
-
-    def walk(genres):
-        for g in genres or []:
-            gid = getattr(g, "id", None)
-            title = _genre_title(g)
-            if gid and title:
-                labels[gid] = title
-            walk(getattr(g, "sub_genres", None))
-
-    try:
-        walk(client.genres())
-    except Exception as e:  # сеть/формат ответа — остаёмся на запасном словаре
-        print(f"genres() недоступен, используем запасной словарь: {e}")
-    return labels
 
 
-LABELS = _load_labels()
-
-
-def _tag(code):
-    code = code or UNKNOWN_GENRE
-    return {"id": code, "label": LABELS.get(code, code)}
-
-
-def _track_genre(track):
-    for album in track.albums or []:
-        if album.genre:
-            return album.genre
-    return UNKNOWN_GENRE
 
 
 def _first_track(query: str):
@@ -94,24 +33,7 @@ def _first_track(query: str):
     return result.tracks.results[0]
 
 
-@app.get("/genres")
-def list_genres():
-    """Все известные жанры-теги: [{id, label}], отсортированы по названию."""
-    items = [{"id": k, "label": v} for k, v in LABELS.items()]
-    return sorted(items, key=lambda x: x["label"].lower())
 
-
-@app.get("/genre")
-def track_genre(query: str):
-    """Лёгкий запрос: только жанр трека (без ссылки на аудио)."""
-    try:
-        track = _first_track(query)
-        if track is None:
-            return {"error": "Ничего не найдено"}
-        tag = _tag(_track_genre(track))
-        return {"genre": tag["id"], "genre_label": tag["label"]}
-    except Exception as e:
-        return {"error": str(e)}
 
 
 @app.get("/search")
